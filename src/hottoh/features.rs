@@ -1,16 +1,20 @@
-//! Optional module features (`[features]`), changed while running from the web interface or
-//! `POST /api/features` when `[http_api] edit_features` allows it, and saved to the configuration
-//! file. Only the lines of the `[features]` section are rewritten: comments, other sections and
-//! the layout of the file are kept.
+//! Optional module features (`[features]`) and set point limits (`[thermostat]`), changed while
+//! running from the web interface, `POST /api/features` or `POST /api/thermostat` when
+//! `[http_api] edit_features` allows it, and saved to the configuration file. Only the lines of
+//! the changed section are rewritten: comments, other sections and the layout of the file are
+//! kept.
 
-use crate::hottoh::config::FeaturesConfig;
+use crate::hottoh::config::{AlarmLabel, FeaturesConfig, ThermostatConfig};
 use log::info;
+use std::collections::BTreeMap as Labels;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{RwLock, RwLockReadGuard};
 
 /// Section of the configuration file holding the features
 const SECTION: &str = "features";
+/// Section of the configuration file holding the set point limits
+const THERMOSTAT_SECTION: &str = "thermostat";
 
 /// Why a change of features was refused
 #[derive(Debug, PartialEq, Eq)]
@@ -19,23 +23,35 @@ pub enum FeatureChangeError {
     Locked,
     /// Unknown feature name
     Unknown(String),
+    /// Invalid value
+    Invalid(String),
     /// The configuration file could not be read or written
     Save(String),
 }
 
-/// Current features, shared by every HTTP worker
+/// Current features and set point limits, shared by every HTTP worker
 #[derive(Debug)]
 pub struct FeatureSettings {
     current: RwLock<FeaturesConfig>,
+    thermostat: RwLock<ThermostatConfig>,
+    /// Names of stove state codes from `[alarm_labels]`, read at startup
+    alarm_labels: Labels<u16, AlarmLabel>,
     /// Configuration file the changes are saved to, `None` without file (kept in memory only)
     file: Option<PathBuf>,
     editable: bool,
 }
 
 impl FeatureSettings {
-    pub fn new(features: FeaturesConfig, file: Option<PathBuf>, editable: bool) -> Self {
+    pub fn new(
+        features: FeaturesConfig,
+        thermostat: ThermostatConfig,
+        file: Option<PathBuf>,
+        editable: bool,
+    ) -> Self {
         Self {
             current: RwLock::new(features),
+            thermostat: RwLock::new(thermostat),
+            alarm_labels: Labels::new(),
             file,
             editable,
         }
@@ -44,7 +60,69 @@ impl FeatureSettings {
     /// Features as configured, not editable (tests)
     #[cfg(test)]
     pub fn fixed(features: FeaturesConfig) -> Self {
-        Self::new(features, None, false)
+        Self::new(features, ThermostatConfig::default(), None, false)
+    }
+
+    /// Set point limits as configured, not editable (tests)
+    #[cfg(test)]
+    pub fn with_thermostat(features: FeaturesConfig, thermostat: ThermostatConfig) -> Self {
+        Self::new(features, thermostat, None, false)
+    }
+
+    /// Adds the names of stove state codes (`[alarm_labels]`)
+    pub fn with_alarm_labels(mut self, labels: Labels<u16, AlarmLabel>) -> Self {
+        self.alarm_labels = labels;
+        self
+    }
+
+    /// Names of stove state codes from `[alarm_labels]`
+    pub fn alarm_labels(&self) -> &Labels<u16, AlarmLabel> {
+        &self.alarm_labels
+    }
+
+    /// Current set point limits
+    pub fn thermostat(&self) -> ThermostatConfig {
+        *self.thermostat.read().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Replaces the set point limits, saved to the configuration file first: when the file
+    /// cannot be written, nothing changes
+    pub fn update_thermostat(
+        &self,
+        next: ThermostatConfig,
+    ) -> Result<ThermostatConfig, FeatureChangeError> {
+        if !self.editable {
+            return Err(FeatureChangeError::Locked);
+        }
+        next.validate().map_err(FeatureChangeError::Invalid)?;
+        let mut current = self.thermostat.write().unwrap_or_else(|p| p.into_inner());
+        if *current == next {
+            return Ok(next);
+        }
+        if let Some(file) = &self.file {
+            let error =
+                |e: std::io::Error| FeatureChangeError::Save(format!("{}: {}", file.display(), e));
+            let text = std::fs::read_to_string(file).map_err(error)?;
+            let values = [
+                ("set_point_min", next.set_point_min.map(|v| v.to_string())),
+                ("set_point_max", next.set_point_max.map(|v| v.to_string())),
+            ];
+            write_file(file, &update_ini(&text, THERMOSTAT_SECTION, &values)).map_err(error)?;
+        }
+        let shown = |v: Option<f32>| v.map_or("stove".to_string(), |v| format!("{} °C", v));
+        info!(
+            "Set point limits changed through the API: min {}, max {}{}",
+            shown(next.set_point_min),
+            shown(next.set_point_max),
+            self.file
+                .as_ref()
+                .map_or(" (not saved: no configuration file)".into(), |f| format!(
+                    ", saved to {}",
+                    f.display()
+                ))
+        );
+        *current = next;
+        Ok(next)
     }
 
     fn read(&self) -> RwLockReadGuard<'_, FeaturesConfig> {
@@ -93,7 +171,11 @@ impl FeatureSettings {
             let error =
                 |e: std::io::Error| FeatureChangeError::Save(format!("{}: {}", file.display(), e));
             let text = std::fs::read_to_string(file).map_err(error)?;
-            write_file(file, &update_ini(&text, SECTION, &changed)).map_err(error)?;
+            let values: Vec<(&str, Option<String>)> = changed
+                .iter()
+                .map(|(name, value)| (*name, Some(value.to_string())))
+                .collect();
+            write_file(file, &update_ini(&text, SECTION, &values)).map_err(error)?;
         }
         for (name, value) in &changed {
             info!(
@@ -133,8 +215,8 @@ fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// Sets `key = value` lines of an INI section: existing lines are rewritten in place, missing
 /// keys are added at the end of the section, and the section is added at the end of the file
-/// when there is none. Everything else is kept as is.
-pub fn update_ini(text: &str, section: &str, values: &[(&str, bool)]) -> String {
+/// when there is none. A `None` value removes the key. Everything else is kept as is.
+pub fn update_ini(text: &str, section: &str, values: &[(&str, Option<String>)]) -> String {
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
     let mut found = vec![false; values.len()];
@@ -168,10 +250,15 @@ pub fn update_ini(text: &str, section: &str, values: &[(&str, bool)]) -> String 
             .iter()
             .position(|(name, _)| name.eq_ignore_ascii_case(key))
         {
+            found[position] = true;
+            let Some(value) = &values[position].1 else {
+                // Removed: an empty string adds nothing to the file
+                line.clear();
+                continue;
+            };
             let indent = &line[..line.len() - line.trim_start().len()];
             let ending = if line.ends_with('\n') { eol } else { "" };
-            *line = format!("{}{} = {}{}", indent, key, values[position].1, ending);
-            found[position] = true;
+            *line = format!("{}{} = {}{}", indent, key, value, ending);
         }
     }
 
@@ -179,7 +266,11 @@ pub fn update_ini(text: &str, section: &str, values: &[(&str, bool)]) -> String 
         .iter()
         .zip(&found)
         .filter(|(_, found)| !**found)
-        .map(|((name, value), _)| format!("{} = {}{}", name, value, eol))
+        .filter_map(|((name, value), _)| {
+            value
+                .as_ref()
+                .map(|value| format!("{} = {}{}", name, value, eol))
+        })
         .collect();
     if missing.is_empty() {
         return lines.concat();
@@ -197,8 +288,9 @@ pub fn update_ini(text: &str, section: &str, values: &[(&str, bool)]) -> String 
             lines.len()
         }
     };
-    // The line before may be the last one of a file without final newline
-    if at > 0 && !lines[at - 1].ends_with('\n') {
+    // The line before may be the last one of a file without final newline (a removed line is
+    // empty: the one before it ends with a newline)
+    if at > 0 && !lines[at - 1].is_empty() && !lines[at - 1].ends_with('\n') {
         lines[at - 1].push_str(eol);
     }
     lines.splice(at..at, missing);
@@ -210,12 +302,19 @@ mod tests {
     use super::*;
     use config::{Config, File, FileFormat};
 
+    fn on<'a>(values: &[(&'a str, bool)]) -> Vec<(&'a str, Option<String>)> {
+        values
+            .iter()
+            .map(|(name, value)| (*name, Some(value.to_string())))
+            .collect()
+    }
+
     const INI: &str = "[stove]\nip = 192.168.1.150\n\n[features]\n# Schedule\n\
                        chrono_schedule_read = true\n  clock_write=false\n# end\n\n[log]\nlevel = info\n";
 
     #[test]
     fn existing_keys_are_rewritten_in_place() {
-        let text = update_ini(INI, "features", &[("clock_write", true)]);
+        let text = update_ini(INI, "features", &on(&[("clock_write", true)]));
         assert_eq!(
             text,
             INI.replace("  clock_write=false", "  clock_write = true")
@@ -227,7 +326,7 @@ mod tests {
         let text = update_ini(
             INI,
             "Features",
-            &[("wifi_scan", true), ("clock_write", true)],
+            &on(&[("wifi_scan", true), ("clock_write", true)]),
         );
         assert!(text.contains("  clock_write = true\n# end\nwifi_scan = true\n\n[log]"));
         let config = Config::builder()
@@ -240,24 +339,57 @@ mod tests {
 
     #[test]
     fn section_is_added_when_missing() {
-        let text = update_ini("[stove]\r\nip = auto", "features", &[("clock_write", true)]);
+        let text = update_ini(
+            "[stove]\r\nip = auto",
+            "features",
+            &on(&[("clock_write", true)]),
+        );
         assert_eq!(
             text,
             "[stove]\r\nip = auto\r\n\r\n[features]\r\nclock_write = true\r\n"
         );
         assert_eq!(
-            update_ini("", "features", &[("pin_write", false)]),
+            update_ini("", "features", &on(&[("pin_write", false)])),
             "[features]\npin_write = false\n"
         );
         // Same key in another section: left alone
         let text = update_ini(
             "[other]\nclock_write = false\n",
             "features",
-            &[("clock_write", true)],
+            &on(&[("clock_write", true)]),
         );
         assert!(
             text.starts_with("[other]\nclock_write = false\n\n[features]\nclock_write = true\n")
         );
+    }
+
+    #[test]
+    fn keys_can_be_removed() {
+        let ini = "[thermostat]\nset_point_min = 15\nset_point_max = 25\n\n[log]\nlevel = info\n";
+        let text = update_ini(
+            ini,
+            "thermostat",
+            &[
+                ("set_point_min", None),
+                ("set_point_max", Some("24".into())),
+            ],
+        );
+        assert_eq!(
+            text,
+            "[thermostat]\nset_point_max = 24\n\n[log]\nlevel = info\n"
+        );
+        // Removing a missing key adds nothing
+        assert_eq!(update_ini(ini, "log", &[("color", None)]), ini);
+        // Removed then a key added after it
+        let text = update_ini(
+            "[thermostat]\nset_point_min = 15",
+            "thermostat",
+            &[
+                ("set_point_min", None),
+                ("set_point_max", Some("24".into())),
+            ],
+        );
+        assert_eq!(text, "[thermostat]\nset_point_max = 24\n");
     }
 
     #[test]
@@ -266,7 +398,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config.ini");
         std::fs::write(&file, INI).unwrap();
-        let settings = FeatureSettings::new(FeaturesConfig::default(), Some(file.clone()), true);
+        let settings = FeatureSettings::new(
+            FeaturesConfig::default(),
+            ThermostatConfig::default(),
+            Some(file.clone()),
+            true,
+        );
 
         let changes = BTreeMap::from([("clock_write".to_string(), true)]);
         assert!(settings.update(&changes).unwrap().clock_write);
@@ -295,5 +432,51 @@ mod tests {
 
         let locked = FeatureSettings::fixed(FeaturesConfig::default());
         assert_eq!(locked.update(&changes), Err(FeatureChangeError::Locked));
+        assert_eq!(
+            locked.update_thermostat(ThermostatConfig::default()),
+            Err(FeatureChangeError::Locked)
+        );
+    }
+
+    #[test]
+    fn thermostat_limits_are_saved_then_applied() {
+        let dir = std::env::temp_dir().join(format!("hottoh-thermostat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.ini");
+        std::fs::write(&file, INI).unwrap();
+        let settings = FeatureSettings::new(
+            FeaturesConfig::default(),
+            ThermostatConfig::default(),
+            Some(file.clone()),
+            true,
+        );
+        let limits = ThermostatConfig {
+            set_point_min: Some(15.0),
+            set_point_max: Some(24.5),
+        };
+        assert_eq!(settings.update_thermostat(limits), Ok(limits));
+        assert_eq!(settings.thermostat(), limits);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.ends_with("[thermostat]\nset_point_min = 15\nset_point_max = 24.5\n"));
+
+        // Back to the stove range: the keys are removed
+        let stove = ThermostatConfig::default();
+        assert_eq!(settings.update_thermostat(stove), Ok(stove));
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .ends_with("[thermostat]\n")
+        );
+
+        let reversed = ThermostatConfig {
+            set_point_min: Some(25.0),
+            set_point_max: Some(20.0),
+        };
+        assert!(matches!(
+            settings.update_thermostat(reversed),
+            Err(FeatureChangeError::Invalid(_))
+        ));
+        assert_eq!(settings.thermostat(), stove);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

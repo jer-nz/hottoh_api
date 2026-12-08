@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.0
+
+- **AUTO fan mode** (experimental): with the new `fan_auto` feature, `POST /api/dat/set_fan_speed`
+  accepts `index_fan_N_set_max + 1`, the AUTO mode of stoves such as Edilkamin (speeds 0 to 4, AUTO
+  = 5), and the interface shows an AUTO button. `fan_speed_from_one` shows the speeds from 1, like
+  the remote control. Both off by default. When the stove reports a set point above the maximum, the
+  interface suggests enabling `fan_auto`.
+- **Set point limits**: the new `[thermostat]` section (`set_point_min`, `set_point_max`) narrows the
+  room and chrono program set points (the stove often allows 5 to 55 °C). `GET /api/thermostat`,
+  `POST /api/thermostat` (with `edit_features`, saved to the file), and a card in the Module tab.
+- **Alarm labels**: the new `[alarm_labels]` section names stove state codes (`58 = Pressure switch |
+  advice`), shown by the interface and Home Assistant instead of the built-in name; `GET /api/alarms`
+  gives them (`labels`, `label` of each alarm).
+- State 58 is named `PressureSwitch` (pressure switch tripped, not enough draught: pellet hopper lid
+  or door not closed), instead of `Unknown`, with an advice in the interface.
+- The alarm history (`alarms.json`) is named again when loaded: alarms recorded as `Unknown` before
+  a code got its name show the new one.
+- The Home Assistant integration 0.2.0 uses these settings: fan lists with AUTO, thermostat within
+  the limits, alarm labels in notifications.
+
 ## 2.3.2
 
 - Icon of the project (`ui/icon.svg`): favicon and logo of the web interface, also used by the
