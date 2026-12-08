@@ -32,7 +32,14 @@ pub struct AlarmLog {
 
 impl AlarmLog {
     pub fn from_events(events: Vec<AlarmEvent>) -> Self {
-        let mut events: VecDeque<AlarmEvent> = events.into();
+        let mut events: VecDeque<AlarmEvent> = events
+            .into_iter()
+            // named again: a code unknown when the alarm was recorded may have a name now
+            .map(|e| AlarmEvent {
+                state: StoveState::from(e.state_raw).to_string(),
+                ..e
+            })
+            .collect();
         while events.len() > KEPT {
             events.pop_front();
         }
@@ -110,6 +117,13 @@ mod tests {
         assert!(log.update(60, "t1"));
         assert!(!log.update(60, "t2"));
         assert_eq!(log.current().unwrap().state, "IgnitionFailed");
+        let renamed = AlarmLog::from_events(vec![AlarmEvent {
+            state: "Unknown".into(),
+            state_raw: 58,
+            started_at: "2026-12-03T07:32:44+01:00".into(),
+            ended_at: None,
+        }]);
+        assert_eq!(renamed.current().unwrap().state, "PressureSwitch");
         // Another alarm closes the first one
         assert!(log.update(61, "t3"));
         assert!(log.update(0, "t4"));
