@@ -1,4 +1,4 @@
-# Labels added to pull requests according to the modified files (actions/labeler v5 format)
+# Labels added to pull requests according to the modified files (actions/labeler v5+ format)
 
 documentation:
   - changed-files:
