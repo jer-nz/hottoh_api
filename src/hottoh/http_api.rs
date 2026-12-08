@@ -1,3 +1,4 @@
+use crate::hottoh::alarms::AlarmEvent;
 use crate::hottoh::config::{HttpApiConfig, ThermostatConfig, WebUiConfig};
 use crate::hottoh::features::FeatureSettings;
 use crate::hottoh::hottoh_const::{ChronoMode, StoveCommands};
@@ -712,11 +713,19 @@ fn open_in_browser(url: &str) {
 
 /// Current and past alarms of the stove, newest first
 #[utoipa::path(get, path = "/api/alarms", responses((status = 200)), tag = "hottoh")]
-async fn get_alarms(bridge: Shared) -> HttpResponse {
+async fn get_alarms(bridge: Shared, features: Features) -> HttpResponse {
     let state = bridge.state();
+    let labels = features.alarm_labels();
+    // Name given in [alarm_labels], null otherwise
+    let labelled = |event: &AlarmEvent| {
+        let mut value = json!(event);
+        value["label"] = json!(labels.get(&event.state_raw).map(|l| &l.label));
+        value
+    };
     HttpResponse::Ok().json(json!({
-        "current": state.alarms().current(),
-        "events": state.alarms().newest_first(),
+        "current": state.alarms().current().map(labelled),
+        "events": state.alarms().newest_first().into_iter().map(labelled).collect::<Vec<_>>(),
+        "labels": labels,
     }))
 }
 
@@ -906,6 +915,42 @@ mod tests {
         let (_, body) = call(&bridge, atest::TestRequest::get().uri("/api/alarms")).await;
         assert_eq!(body["current"]["state"], "IgnitionFailed");
         assert_eq!(body["events"].as_array().unwrap().len(), 1);
+    }
+
+    #[actix_web::test]
+    async fn alarms_carry_the_configured_labels() {
+        let bridge = bridge_with_dat0();
+        let raw = "0;9;0;1;33;58;1;0;2;215;220;50;300;-15;0;0;0;0;0;0;0;1450;\
+                   3;3;1;5;1200;3;3;5;0;0;0;0;0;0";
+        let fields: Vec<String> = raw.split(';').map(str::to_string).collect();
+        bridge
+            .state_mut()
+            .set_dat0(DAT0Data::from_slice(&fields).unwrap());
+        let labels = crate::hottoh::config::parse_alarm_labels(
+            &[(
+                "58".to_string(),
+                "Pressostat | Couvercle du réservoir".to_string(),
+            )]
+            .into(),
+        )
+        .unwrap();
+        let settings = FeatureSettings::fixed(FeaturesConfig::default()).with_alarm_labels(labels);
+        let (status, body) = call_with(
+            &bridge,
+            settings,
+            atest::TestRequest::get().uri("/api/alarms"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["current"]["state"], "PressureSwitch");
+        assert_eq!(body["current"]["label"], "Pressostat");
+        assert_eq!(body["events"][0]["label"], "Pressostat");
+        assert_eq!(body["labels"]["58"]["advice"], "Couvercle du réservoir");
+
+        // No label configured: null
+        let (_, body) = call(&bridge, atest::TestRequest::get().uri("/api/alarms")).await;
+        assert!(body["current"]["label"].is_null());
+        assert_eq!(body["labels"], json!({}));
     }
 
     #[test]

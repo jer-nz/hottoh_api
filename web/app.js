@@ -652,7 +652,9 @@
   function stateInfo(dat0) {
     if (!received(dat0)) return { label: t('st_waiting'), tone: 'muted', burning: false };
     const raw = dat0.index_stove_state_raw;
-    const info = (key, tone, extra) => ({ label: t(key, { n: raw }), tone, burning: false, raw, ...extra });
+    // A name given in [alarm_labels] replaces the built-in one
+    const custom = store.alarms?.labels?.[raw]?.label;
+    const info = (key, tone, extra) => ({ label: custom || t(key, { n: raw }), tone, burning: false, raw, ...extra });
     if (raw === 0) return info('st_off', 'muted');
     if (raw >= 1 && raw <= 7) return info('st_starting', 'accent', { burning: true, phase: raw, sub: t('st_starting_sub', { n: raw }) });
     if (raw === 8) return info('st_power', 'accent', { burning: true });
@@ -880,7 +882,8 @@
 
   // ------------------------------------------------------------------ alarms & discovery panels
 
-  const alarmAdvice = (raw) => (I18N[lang]['advice_' + raw] ? t('advice_' + raw) : t('advice_other', { n: raw }));
+  const alarmAdvice = (raw) => store.alarms?.labels?.[raw]?.advice
+    || (I18N[lang]['advice_' + raw] ? t('advice_' + raw) : t('advice_other', { n: raw }));
 
   function alarmCard(alarm) {
     return h('section', { class: 'alarm-card', role: 'alert' },

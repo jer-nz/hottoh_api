@@ -1,6 +1,6 @@
 mod hottoh;
 
-use hottoh::config::load_config;
+use hottoh::config::{load_config, parse_alarm_labels};
 use hottoh::features::FeatureSettings;
 use hottoh::http_api::start_http_server;
 use hottoh::logger::{initialize_logger, log_panics};
@@ -26,6 +26,13 @@ async fn main() -> std::io::Result<()> {
         eprintln!("Invalid [thermostat] section: {}", e);
         std::process::exit(1);
     }
+    let alarm_labels = match parse_alarm_labels(&config.alarm_labels) {
+        Ok(labels) => labels,
+        Err(e) => {
+            eprintln!("Invalid [alarm_labels] section: {}", e);
+            std::process::exit(1);
+        }
+    };
     let desktop = config.is_desktop();
     if desktop {
         println!(
@@ -99,7 +106,8 @@ async fn main() -> std::io::Result<()> {
             config.thermostat,
             config.file.clone(),
             edit_features,
-        ),
+        )
+        .with_alarm_labels(alarm_labels),
         Arc::clone(&bridge),
         desktop,
     )

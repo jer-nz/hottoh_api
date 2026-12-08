@@ -23,7 +23,7 @@ The web interface uses this API, and so can your scripts and home automation. It
 | `GET /api/dat/1` | Chrono programs: mode and temperature of programs 1 to 3 |
 | `GET /api/dat/2` | Flow switch, pump, actual fan speeds, puffer/boiler/DHW/room 3 temperatures |
 | `GET /api/status` | Link with the stove (`connected`, `connected_since`, `last_response_at`, `last_error`), stove search (`discovery`), `pending_writes`, `uptime_s`, counters (`stats`) and process resources (`process`) |
-| `GET /api/alarms` | Current alarm (`current`) and the last 100 alarms (`events`, newest first): `state`, `state_raw`, `started_at`, `ended_at` |
+| `GET /api/alarms` | Current alarm (`current`) and the last 100 alarms (`events`, newest first): `state`, `state_raw`, `label` ([`[alarm_labels]`](CONFIGURATION.md#alarm-labels), `null` otherwise), `started_at`, `ended_at`; `labels`: the configured names by code |
 
 Stove states (`index_stove_state`, `state` of the alarms) are named from `state_raw`: `Off` (0),
 `Starting1` to `Starting7`, `Power` (8), `Stopping1`/`Stopping2`, `EcoStop1` to `EcoStop3`,

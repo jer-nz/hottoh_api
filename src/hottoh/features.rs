@@ -4,8 +4,9 @@
 //! the changed section are rewritten: comments, other sections and the layout of the file are
 //! kept.
 
-use crate::hottoh::config::{FeaturesConfig, ThermostatConfig};
+use crate::hottoh::config::{AlarmLabel, FeaturesConfig, ThermostatConfig};
 use log::info;
+use std::collections::BTreeMap as Labels;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{RwLock, RwLockReadGuard};
@@ -33,6 +34,8 @@ pub enum FeatureChangeError {
 pub struct FeatureSettings {
     current: RwLock<FeaturesConfig>,
     thermostat: RwLock<ThermostatConfig>,
+    /// Names of stove state codes from `[alarm_labels]`, read at startup
+    alarm_labels: Labels<u16, AlarmLabel>,
     /// Configuration file the changes are saved to, `None` without file (kept in memory only)
     file: Option<PathBuf>,
     editable: bool,
@@ -48,6 +51,7 @@ impl FeatureSettings {
         Self {
             current: RwLock::new(features),
             thermostat: RwLock::new(thermostat),
+            alarm_labels: Labels::new(),
             file,
             editable,
         }
@@ -63,6 +67,17 @@ impl FeatureSettings {
     #[cfg(test)]
     pub fn with_thermostat(features: FeaturesConfig, thermostat: ThermostatConfig) -> Self {
         Self::new(features, thermostat, None, false)
+    }
+
+    /// Adds the names of stove state codes (`[alarm_labels]`)
+    pub fn with_alarm_labels(mut self, labels: Labels<u16, AlarmLabel>) -> Self {
+        self.alarm_labels = labels;
+        self
+    }
+
+    /// Names of stove state codes from `[alarm_labels]`
+    pub fn alarm_labels(&self) -> &Labels<u16, AlarmLabel> {
+        &self.alarm_labels
     }
 
     /// Current set point limits

@@ -10,6 +10,9 @@
 - **Set point limits**: the new `[thermostat]` section (`set_point_min`, `set_point_max`) narrows the
   room and chrono program set points (the stove often allows 5 to 55 °C). `GET /api/thermostat`,
   `POST /api/thermostat` (with `edit_features`, saved to the file), and a card in the Module tab.
+- **Alarm labels**: the new `[alarm_labels]` section names stove state codes (`58 = Pressure switch |
+  advice`), shown by the interface and Home Assistant instead of the built-in name; `GET /api/alarms`
+  gives them (`labels`, `label` of each alarm).
 - State 58 is named `PressureSwitch` (pressure switch tripped, not enough draught: pellet hopper lid
   or door not closed), instead of `Unknown`, with an advice in the interface.
 

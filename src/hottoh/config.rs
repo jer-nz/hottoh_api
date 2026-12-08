@@ -1,5 +1,6 @@
 use config::{Config, ConfigError, File, FileFormat};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use utoipa::ToSchema;
 
@@ -331,6 +332,43 @@ impl ThermostatConfig {
     }
 }
 
+/// Name given to a stove state code in `[alarm_labels]`, with an optional advice
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AlarmLabel {
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advice: Option<String>,
+}
+
+/// Parses `[alarm_labels]`: `<code> = <label>` or `<code> = <label> | <advice>`, the code being
+/// the raw stove state (`state_raw`)
+pub fn parse_alarm_labels(
+    section: &HashMap<String, String>,
+) -> Result<BTreeMap<u16, AlarmLabel>, String> {
+    let mut labels = BTreeMap::new();
+    for (key, value) in section {
+        let code: u16 = key
+            .trim()
+            .parse()
+            .map_err(|_| format!("'{}' is not a state code (0 to 65535)", key))?;
+        let (label, advice) = match value.split_once('|') {
+            Some((label, advice)) => (label.trim(), Some(advice.trim())),
+            None => (value.trim(), None),
+        };
+        if label.is_empty() {
+            return Err(format!("empty label for code {}", code));
+        }
+        labels.insert(
+            code,
+            AlarmLabel {
+                label: label.to_string(),
+                advice: advice.filter(|a| !a.is_empty()).map(str::to_string),
+            },
+        );
+    }
+    Ok(labels)
+}
+
 /// Main application configuration
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
@@ -341,6 +379,8 @@ pub struct AppConfig {
     pub log: LogConfig,
     pub features: FeaturesConfig,
     pub thermostat: ThermostatConfig,
+    /// Names of stove state codes (`[alarm_labels]`), raw: see `parse_alarm_labels`
+    pub alarm_labels: HashMap<String, String>,
     /// Configuration file read, `None` when running without one (every setting by default)
     #[serde(skip)]
     pub file: Option<PathBuf>,
@@ -447,6 +487,36 @@ mod tests {
             ..ThermostatConfig::default()
         };
         assert!(nan.validate().is_err());
+    }
+
+    #[test]
+    fn alarm_labels_are_read() {
+        let ini = "[alarm_labels]\n58 = Pressostat | Vérifier le couvercle du réservoir\n\
+                   61 = Plus de granulés\n";
+        let config: AppConfig = Config::builder()
+            .add_source(File::from_str(ini, FileFormat::Ini))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+        let labels = parse_alarm_labels(&config.alarm_labels).unwrap();
+        assert_eq!(labels[&58].label, "Pressostat");
+        assert_eq!(
+            labels[&58].advice.as_deref(),
+            Some("Vérifier le couvercle du réservoir")
+        );
+        assert_eq!(labels[&61].label, "Plus de granulés");
+        assert_eq!(labels[&61].advice, None);
+        assert!(
+            parse_alarm_labels(&AppConfig::default().alarm_labels)
+                .unwrap()
+                .is_empty()
+        );
+
+        let bad = HashMap::from([("door".to_string(), "Door".to_string())]);
+        assert!(parse_alarm_labels(&bad).is_err());
+        let empty = HashMap::from([("58".to_string(), " | advice".to_string())]);
+        assert!(parse_alarm_labels(&empty).is_err());
     }
 
     #[test]
