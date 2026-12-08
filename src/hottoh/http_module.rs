@@ -5,7 +5,7 @@
 //! Reads are sent to the stove on demand and the handler waits for the answer; writes are
 //! asynchronous like the DAT settings (`request_id`, then `GET /api/request/{id}`).
 
-use crate::hottoh::config::FeaturesConfig;
+use crate::hottoh::config::{FeaturesConfig, ThermostatConfig};
 use crate::hottoh::features::{FeatureChangeError, FeatureSettings};
 use crate::hottoh::firmware_update::{UPDATE_HOST, firmware_exists, firmware_url, latest_firmware};
 use crate::hottoh::hottoh_const::{Command, CommandType, TIME_ZONES, error_message};
@@ -48,6 +48,8 @@ const MIN_UTC: u32 = 1_577_836_800;
     paths(
         get_features,
         post_features,
+        get_thermostat,
+        post_thermostat,
         get_config,
         get_schedule,
         post_schedule,
@@ -67,6 +69,7 @@ const MIN_UTC: u32 = 1_577_836_800;
     ),
     components(schemas(
         FeaturesConfig,
+        ThermostatConfig,
         ScheduleBody,
         DayScheduleInput,
         ProgramRange,
@@ -221,18 +224,52 @@ pub async fn post_features(
     let updated = web::block(move || settings.update(&body))
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?
-        .map_err(|e| match e {
-            FeatureChangeError::Locked => ApiError::EditDisabled,
-            FeatureChangeError::Unknown(name) => {
-                ApiError::InvalidParameter(format!("unknown feature '{}'", name))
-            }
-            FeatureChangeError::Save(error) => {
-                ApiError::Internal(format!("cannot save the configuration: {}", error))
-            }
-        })?;
+        .map_err(change_error)?;
     Ok(HttpResponse::Ok().json(json!({
         "success": true,
         "features": updated,
+        "saved_to": features.file().map(|f| f.display().to_string()),
+    })))
+}
+
+fn change_error(error: FeatureChangeError) -> ApiError {
+    match error {
+        FeatureChangeError::Locked => ApiError::EditDisabled,
+        FeatureChangeError::Unknown(name) => {
+            ApiError::InvalidParameter(format!("unknown feature '{}'", name))
+        }
+        FeatureChangeError::Invalid(message) => ApiError::InvalidParameter(message),
+        FeatureChangeError::Save(error) => {
+            ApiError::Internal(format!("cannot save the configuration: {}", error))
+        }
+    }
+}
+
+/// Limits of the room and chrono program set points (`[thermostat]`, °C); `null`: the range
+/// reported by the stove. Writes outside the limits are refused.
+#[utoipa::path(get, path = "/api/thermostat", responses((status = 200, body = ThermostatConfig)), tag = "module")]
+pub async fn get_thermostat(features: Features) -> HttpResponse {
+    HttpResponse::Ok().json(features.thermostat())
+}
+
+/// Changes the set point limits while running and saves them to the `[thermostat]` section of
+/// the configuration file. Body: both limits, `null` for the stove range, e.g.
+/// `{"set_point_min": 15, "set_point_max": 25}`. Allowed by `[http_api] edit_features`.
+#[utoipa::path(post, path = "/api/thermostat", request_body = ThermostatConfig,
+    responses((status = 200), (status = 400), (status = 403), (status = 500)), tag = "module")]
+pub async fn post_thermostat(
+    body: web::Json<ThermostatConfig>,
+    features: Features,
+) -> Result<HttpResponse, ApiError> {
+    let settings = features.clone();
+    let limits = body.into_inner();
+    let updated = web::block(move || settings.update_thermostat(limits))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(change_error)?;
+    Ok(HttpResponse::Ok().json(json!({
+        "success": true,
+        "thermostat": updated,
         "saved_to": features.file().map(|f| f.display().to_string()),
     })))
 }
@@ -818,6 +855,8 @@ pub async fn get_firmware(
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.route("/api/features", web::get().to(get_features))
         .route("/api/features", web::post().to(post_features))
+        .route("/api/thermostat", web::get().to(get_thermostat))
+        .route("/api/thermostat", web::post().to(post_thermostat))
         .route("/api/config", web::get().to(get_config))
         .route("/api/chrono/schedule", web::get().to(get_schedule))
         .route("/api/chrono/schedule", web::post().to(post_schedule))
@@ -943,7 +982,12 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(body["error"].as_str().unwrap().contains("edit_features"));
 
-        let settings = web::Data::new(FeatureSettings::new(FeaturesConfig::default(), None, true));
+        let settings = web::Data::new(FeatureSettings::new(
+            FeaturesConfig::default(),
+            ThermostatConfig::default(),
+            None,
+            true,
+        ));
         let app = atest::init_service(
             App::new()
                 .app_data(web::Data::from(Arc::clone(&bridge)))
@@ -985,6 +1029,63 @@ mod tests {
         .await;
         let body: Value = atest::read_body_json(response).await;
         assert_eq!(body["edit_features"], true);
+    }
+
+    #[actix_web::test]
+    async fn thermostat_limits_change_only_when_allowed() {
+        let bridge = Arc::new(Bridge::new());
+        let (status, body) = call(
+            &bridge,
+            FeaturesConfig::default(),
+            atest::TestRequest::get().uri("/api/thermostat"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["set_point_min"].is_null() && body["set_point_max"].is_null());
+        let (status, _) = post(
+            &bridge,
+            FeaturesConfig::default(),
+            "/api/thermostat",
+            json!({"set_point_min": 15, "set_point_max": 25}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let settings = web::Data::new(FeatureSettings::new(
+            FeaturesConfig::default(),
+            ThermostatConfig::default(),
+            None,
+            true,
+        ));
+        let app = atest::init_service(
+            App::new()
+                .app_data(web::Data::from(Arc::clone(&bridge)))
+                .app_data(settings.clone())
+                .configure(configure_all),
+        )
+        .await;
+        let request = |body: Value| {
+            atest::TestRequest::post()
+                .uri("/api/thermostat")
+                .set_json(body)
+                .to_request()
+        };
+        let response = atest::call_service(
+            &app,
+            request(json!({"set_point_min": 25, "set_point_max": 20})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let response = atest::call_service(
+            &app,
+            request(json!({"set_point_min": 15.5, "set_point_max": null})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = atest::read_body_json(response).await;
+        assert_eq!(body["thermostat"]["set_point_min"], 15.5);
+        assert!(body["thermostat"]["set_point_max"].is_null());
+        assert_eq!(settings.thermostat().set_point_min, Some(15.5));
     }
 
     #[test]

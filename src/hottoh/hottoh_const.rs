@@ -221,6 +221,9 @@ pub enum StoveState {
     EndPellet,
     BlackOut,
     AntiFreeze,
+    /// Pressure (vacuum) switch tripped: not enough draught, e.g. pellet hopper lid or door not
+    /// closed, flue blocked (seen on a CMG board during ignition)
+    PressureSwitch,
     IgnitionFailed,
     NoPellet,
     CoverOpen,
@@ -248,6 +251,7 @@ impl From<u16> for StoveState {
             15 => StoveState::EndPellet,
             16 => StoveState::BlackOut,
             17 => StoveState::AntiFreeze,
+            58 => StoveState::PressureSwitch,
             60 => StoveState::IgnitionFailed,
             61 => StoveState::NoPellet,
             69 => StoveState::CoverOpen,
@@ -412,6 +416,8 @@ mod tests {
     fn unknown_stove_state_is_kept() {
         assert_eq!(StoveState::from(8), StoveState::Power);
         assert_eq!(StoveState::from(42), StoveState::Unknown(42));
+        assert_eq!(StoveState::from(58), StoveState::PressureSwitch);
+        assert_eq!(StoveState::PressureSwitch.to_string(), "PressureSwitch");
         assert_eq!(
             serde_json::to_string(&StoveState::Power).unwrap(),
             "\"Power\""

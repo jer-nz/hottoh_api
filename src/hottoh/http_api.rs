@@ -1,4 +1,4 @@
-use crate::hottoh::config::{HttpApiConfig, WebUiConfig};
+use crate::hottoh::config::{HttpApiConfig, ThermostatConfig, WebUiConfig};
 use crate::hottoh::features::FeatureSettings;
 use crate::hottoh::hottoh_const::{ChronoMode, StoveCommands};
 use crate::hottoh::hottoh_structs::{DAT0Data, DAT1Data};
@@ -84,6 +84,7 @@ impl ResponseError for ApiError {
 }
 
 type Shared = web::Data<Bridge>;
+type Features = web::Data<FeatureSettings>;
 
 /// Stove setting and how to read its limits from a DAT page
 type Target<Page, Limits> = (StoveCommands, fn(&Page) -> Limits);
@@ -144,7 +145,8 @@ struct DatPostFanSpeed {
     /// Fan number (1 to 3)
     #[schema(example = 1)]
     fan: u32,
-    /// Speed, from 0 to the maximum reported by the stove (`index_fan_N_set_max`)
+    /// Speed, from 0 to the maximum reported by the stove (`index_fan_N_set_max`); with the
+    /// `fan_auto` feature, that maximum + 1 is the AUTO mode
     #[schema(example = 3)]
     value: u32,
 }
@@ -226,6 +228,14 @@ fn to_tenths(value: f32, range: &RangeInclusive<i32>) -> Result<i32, ApiError> {
 /// Stove limits in tenths of °C
 fn tenths_range((min, max): (f32, f32)) -> (i32, i32) {
     (tenths(min), tenths(max))
+}
+
+/// Range of a room or chrono program set point, in tenths: the stove range (the firmware one
+/// until the stove has answered) narrowed by the `[thermostat]` limits
+fn set_point_range(stove: Option<(f32, f32)>, limits: ThermostatConfig) -> RangeInclusive<i32> {
+    let base = effective_range(stove.map(tenths_range), FIRMWARE_TEMP_RANGE);
+    let (min, max) = limits.limit((*base.start() as f32 / 10.0, *base.end() as f32 / 10.0));
+    tenths(min)..=tenths(max)
 }
 
 /// Selects the entry for a 1-based number (ambiance, chrono program, fan)
@@ -371,6 +381,7 @@ async fn post_eco_mode(
 async fn post_ambiance_temp(
     body: web::Json<DatPostAmbianceTemp>,
     bridge: Shared,
+    features: Features,
 ) -> Result<HttpResponse, ApiError> {
     let choices: [Target<DAT0Data, (f32, f32)>; 2] = [
         (StoveCommands::AmbianceTemperature1, |d| {
@@ -381,11 +392,8 @@ async fn post_ambiance_temp(
         }),
     ];
     let (command, limits) = pick("ambiance", body.ambiance, &choices)?;
-    let stove_range = bridge
-        .state()
-        .dat0_if_received()
-        .map(|d| tenths_range(limits(d)));
-    let range = effective_range(stove_range, FIRMWARE_TEMP_RANGE);
+    let stove_range = bridge.state().dat0_if_received().map(limits);
+    let range = set_point_range(stove_range, features.thermostat());
     let value = to_tenths(body.value, &range)?;
     queue_temperature(&bridge, command, value)
 }
@@ -431,6 +439,7 @@ async fn post_chrono_mode(
 async fn post_chrono_temp(
     body: web::Json<DatPostChronoTemp>,
     bridge: Shared,
+    features: Features,
 ) -> Result<HttpResponse, ApiError> {
     let choices: [Target<DAT1Data, (f32, f32)>; 3] = [
         (StoveCommands::ChronoTemperature1, |d| {
@@ -444,21 +453,20 @@ async fn post_chrono_temp(
         }),
     ];
     let (command, limits) = pick("chrono", body.chrono, &choices)?;
-    let stove_range = bridge
-        .state()
-        .dat1_if_received()
-        .map(|d| tenths_range(limits(d)));
-    let range = effective_range(stove_range, FIRMWARE_TEMP_RANGE);
+    let stove_range = bridge.state().dat1_if_received().map(limits);
+    let range = set_point_range(stove_range, features.thermostat());
     let value = to_tenths(body.value, &range)?;
     queue_temperature(&bridge, command, value)
 }
 
-/// Sets a fan speed, from 0 to the maximum reported by the stove
+/// Sets a fan speed, from 0 to the maximum reported by the stove; one more (AUTO) with the
+/// `fan_auto` feature
 #[utoipa::path(post, path = "/api/dat/set_fan_speed", request_body = DatPostFanSpeed,
     responses((status = 200), (status = 400), (status = 503)), tag = "hottoh")]
 async fn post_fan_speed(
     body: web::Json<DatPostFanSpeed>,
     bridge: Shared,
+    features: Features,
 ) -> Result<HttpResponse, ApiError> {
     let choices: [Target<DAT0Data, u16>; 3] = [
         (StoveCommands::FanSpeed1, |d| d.index_fan_1_set_max),
@@ -467,10 +475,12 @@ async fn post_fan_speed(
     ];
     let (command, max) = pick("fan", body.fan, &choices)?;
     let value = i32::try_from(body.value).unwrap_or(i32::MAX);
-    let stove_range = bridge
-        .state()
-        .dat0_if_received()
-        .map(|d| (0, i32::from(max(d))));
+    let auto = i32::from(features.get().fan_auto);
+    let stove_range = bridge.state().dat0_if_received().map(|d| {
+        let max = i32::from(max(d));
+        // AUTO only on a fan the stove reports as adjustable
+        (0, if max > 0 { max + auto } else { max })
+    });
     queue_write(
         &bridge,
         command,
@@ -713,6 +723,7 @@ async fn get_alarms(bridge: Shared) -> HttpResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hottoh::config::FeaturesConfig;
     use crate::hottoh::shared_struct::RequestState;
     use actix_web::http::StatusCode;
     use actix_web::test as atest;
@@ -766,6 +777,112 @@ mod tests {
         assert_eq!(bridge.queue()[0].request.get_params(), ["3", "213"]);
     }
 
+    #[actix_web::test]
+    async fn fan_auto_allows_one_more_than_the_maximum() {
+        // Fans up to 5 in this DAT0
+        let bridge = bridge_with_dat0();
+        let speed = |value: u32| json!({"fan": 1, "value": value});
+        let (status, body) = post(&bridge, "/api/dat/set_fan_speed", speed(6)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("between 0 and 5"));
+
+        let auto = || {
+            FeatureSettings::fixed(FeaturesConfig {
+                fan_auto: true,
+                ..FeaturesConfig::default()
+            })
+        };
+        let request = |value| {
+            atest::TestRequest::post()
+                .uri("/api/dat/set_fan_speed")
+                .set_json(speed(value))
+        };
+        let (status, _) = call_with(&bridge, auto(), request(6)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(bridge.queue()[0].request.get_params(), ["5", "6"]);
+        let (status, _) = call_with(&bridge, auto(), request(7)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn set_point_range_follows_the_thermostat_limits() {
+        let limits = ThermostatConfig {
+            set_point_min: Some(15.0),
+            set_point_max: Some(25.0),
+        };
+        assert_eq!(set_point_range(Some((5.0, 55.0)), limits), 150..=250);
+        assert_eq!(
+            set_point_range(Some((5.0, 55.0)), ThermostatConfig::default()),
+            50..=550
+        );
+        // Before the stove answered: the firmware range, narrowed too
+        assert_eq!(set_point_range(None, limits), 150..=250);
+        assert_eq!(set_point_range(Some((18.0, 22.0)), limits), 180..=220);
+    }
+
+    #[actix_web::test]
+    async fn set_points_outside_the_thermostat_limits_are_refused() {
+        // Stove range 5 to 30 °C in this DAT0
+        let bridge = bridge_with_dat0();
+        let limited = || {
+            FeatureSettings::with_thermostat(
+                FeaturesConfig::default(),
+                ThermostatConfig {
+                    set_point_min: Some(16.0),
+                    set_point_max: Some(24.0),
+                },
+            )
+        };
+        let request = |path: &str, body: Value| atest::TestRequest::post().uri(path).set_json(body);
+        let (status, body) = call_with(
+            &bridge,
+            limited(),
+            request(
+                "/api/dat/set_ambiance_temp",
+                json!({"ambiance": 1, "value": 25}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("between 16.0 and 24.0 °C"),
+            "{}",
+            body
+        );
+        let (status, _) = call_with(
+            &bridge,
+            limited(),
+            request(
+                "/api/dat/set_ambiance_temp",
+                json!({"ambiance": 1, "value": 24}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        // Chrono programs too (no DAT1 yet: firmware range narrowed by the limits)
+        let (status, _) = call_with(
+            &bridge,
+            limited(),
+            request(
+                "/api/dat/set_chrono_temp",
+                json!({"chrono": 2, "value": 15}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Without limits, 25 °C is within the stove range
+        let (status, _) = post(
+            &bridge,
+            "/api/dat/set_ambiance_temp",
+            json!({"ambiance": 1, "value": 25}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
     #[test]
     fn local_urls() {
         assert_eq!(local_url("0.0.0.0:3000"), "http://127.0.0.1:3000/");
@@ -813,9 +930,19 @@ mod tests {
     }
 
     async fn call(bridge: &Arc<Bridge>, request: atest::TestRequest) -> (StatusCode, Value) {
+        let settings = FeatureSettings::fixed(FeaturesConfig::default());
+        call_with(bridge, settings, request).await
+    }
+
+    async fn call_with(
+        bridge: &Arc<Bridge>,
+        settings: FeatureSettings,
+        request: atest::TestRequest,
+    ) -> (StatusCode, Value) {
         let app = atest::init_service(
             App::new()
                 .app_data(web::Data::from(Arc::clone(bridge)))
+                .app_data(web::Data::new(settings))
                 .configure(configure),
         )
         .await;

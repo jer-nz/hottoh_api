@@ -24,6 +24,13 @@ The web interface uses this API, and so can your scripts and home automation. It
 | `GET /api/dat/2` | Flow switch, pump, actual fan speeds, puffer/boiler/DHW/room 3 temperatures |
 | `GET /api/status` | Link with the stove (`connected`, `connected_since`, `last_response_at`, `last_error`), stove search (`discovery`), `pending_writes`, `uptime_s`, counters (`stats`) and process resources (`process`) |
 | `GET /api/alarms` | Current alarm (`current`) and the last 100 alarms (`events`, newest first): `state`, `state_raw`, `started_at`, `ended_at` |
+
+Stove states (`index_stove_state`, `state` of the alarms) are named from `state_raw`: `Off` (0),
+`Starting1` to `Starting7`, `Power` (8), `Stopping1`/`Stopping2`, `EcoStop1` to `EcoStop3`,
+`LowPellet` (14), `EndPellet` (15), `BlackOut` (16), `AntiFreeze` (17), `PressureSwitch` (58,
+not enough draught: pellet hopper lid or door not closed, flue blocked; seen on a CMG board),
+`IgnitionFailed` (60), `NoPellet` (61), `CoverOpen` (69), `Unknown` for the others. The meaning of
+the alarm codes (50 to 99) comes from the stove board: AppFire shows them all as one alarm icon.
 | `GET /api/request/{id}` | Outcome of a write: `pending`, `sent`, `ok`, `error` (with `error_code`) or `timeout` |
 | `GET /api/requests` | The last 100 queued requests (writes and reads made on demand), newest first |
 
@@ -44,13 +51,14 @@ steps of 10 %, and it may keep full power while the room is below its set point,
 | `POST /api/dat/set_on_off` | `{"value": true}` | `true` / `false` |
 | `POST /api/dat/set_eco_mode` | `{"value": true}` | `true` / `false` |
 | `POST /api/dat/set_power_level` | `{"value": 3}` | `index_power_min` to `index_power_max` |
-| `POST /api/dat/set_ambiance_temp` | `{"ambiance": 1, "value": 21.5}` | set point min/max of the ambiance |
+| `POST /api/dat/set_ambiance_temp` | `{"ambiance": 1, "value": 21.5}` | set point min/max of the ambiance, narrowed by `[thermostat]` |
 | `POST /api/dat/set_chrono_mode` | `{"value": true}` | `true` / `false` |
-| `POST /api/dat/set_chrono_temp` | `{"chrono": 1, "value": 20.0}` | program min/max from `/api/dat/1` |
-| `POST /api/dat/set_fan_speed` | `{"fan": 1, "value": 3}` | 0 to `index_fan_N_set_max` |
+| `POST /api/dat/set_chrono_temp` | `{"chrono": 1, "value": 20.0}` | program min/max from `/api/dat/1`, narrowed by `[thermostat]` |
+| `POST /api/dat/set_fan_speed` | `{"fan": 1, "value": 3}` | 0 to `index_fan_N_set_max`; one more (AUTO) with the `fan_auto` feature |
 
 Ranges come from the values reported by the stove once they have been read, and fall back to the
-firmware limits otherwise. An invalid value is refused with HTTP 400. Temperatures are sent in
+firmware limits otherwise. Room and chrono program set points are also kept within the
+[`[thermostat]` limits](CONFIGURATION.md#set-point-limits). An invalid value is refused with HTTP 400. Temperatures are sent in
 tenths of °C: a value such as `21.25` is rounded to `21.3`, and the answer shows the value sent.
 
 ### Writes are asynchronous
@@ -94,6 +102,8 @@ Writes are asynchronous, like the settings above.
 |---|---|---|
 | `GET /api/features` | - | Enabled and disabled features |
 | `POST /api/features` | `[http_api] edit_features` | `{"clock_write": true}`: enables or disables features at once and saves them to `config.ini` (`saved_to`); 403 when not allowed |
+| `GET /api/thermostat` | - | `{"set_point_min": 15.0, "set_point_max": null}`: [set point limits](CONFIGURATION.md#set-point-limits), `null` for the stove range |
+| `POST /api/thermostat` | `[http_api] edit_features` | `{"set_point_min": 15, "set_point_max": 25}` (`null`: the stove range): changes the limits at once and saves them to the `[thermostat]` section; 400 when the minimum is not below the maximum or outside 0 to 99 °C |
 | `GET /api/config` | - | `{"file": "/etc/hottoh_api/config.ini", "edit_features": true}`: configuration file in use, whether features can be changed |
 | `GET /api/chrono/schedule` | `chrono_schedule_read` | Weekly schedule (takes about 2 s, see below) |
 | `POST /api/chrono/schedule` | `chrono_schedule_write` | Replaces the schedule of some days |

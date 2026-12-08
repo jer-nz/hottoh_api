@@ -26,7 +26,7 @@
       st_off: 'Off', st_starting: 'Starting', st_starting_sub: 'Ignition phase {n} of 7', st_power: 'Heating',
       st_stopping: 'Stopping', st_eco: 'Eco stop', st_low_pellet: 'Pellets low', st_end_pellet: 'Out of pellets',
       st_blackout: 'Power cut', st_antifreeze: 'Anti-freeze', st_ignition_failed: 'Ignition failed',
-      st_no_pellet: 'No pellets', st_cover_open: 'Door open', st_alarm: 'Alarm {n}', st_unknown: 'State {n}',
+      st_no_pellet: 'No pellets', st_cover_open: 'Door open', st_pressure_switch: 'Pressure switch', st_alarm: 'Alarm {n}', st_unknown: 'State {n}',
       st_waiting: 'Waiting for the stove',
       // dashboard
       thermostat: 'Thermostat', room: 'Room {n}', setpoint: 'Set point', room_temp: 'Room temperature',
@@ -73,11 +73,17 @@
       feature_saved: '{name} {state}, saved to {file}', feature_memory: '{name} {state} until hottoh_api restarts (no config.ini)',
       features_edit_hint: 'Changes apply at once and are saved to the [features] section of config.ini. Features in orange change the module, delete data or disturb the stove link.',
       features_locked: 'Read only: set edit_features = true in the [http_api] section of config.ini to change them here.',
-      fg_schedule: 'Weekly schedule', fg_clock: 'Clock and time zone', fg_datalog: 'Data logger', fg_cloud: 'Cloud and firmware', fg_module: 'Wi-Fi module',
+      fg_schedule: 'Weekly schedule', fg_clock: 'Clock and time zone', fg_datalog: 'Data logger', fg_cloud: 'Cloud and firmware', fg_module: 'Wi-Fi module', fg_fans: 'Fans (experimental)',
       f_chrono_schedule_read: 'Read the schedule', f_chrono_schedule_write: 'Change the schedule', f_clock_read: 'Read the clocks',
       f_clock_write: 'Set the clock', f_timezone_read: 'Read the time zone', f_timezone_write: 'Change the time zone',
       f_datalog_read: 'Read the history', f_datalog_clear: 'Clear the history', f_cloud_read: 'Read the cloud servers',
       f_pin_read: 'Show the relay PIN', f_pin_write: 'Change the relay PIN', f_firmware_update_check: 'Check for firmware updates (update.hottoh.it)',
+      f_fan_auto: 'AUTO mode after the highest speed', f_fan_speed_from_one: 'Number the speeds from 1',
+      fd_fan_auto: 'Maximum + 1 is the AUTO mode of the stove (seen on Edilkamin)', fd_fan_speed_from_one: 'Speeds 0 to 4 shown as 1 to 5, like the remote',
+      fan_auto: 'AUTO', fan_auto_hint: 'The stove reports set point {n}, above its maximum: probably an AUTO mode. Enable “{name}” in the Wi-Fi module tab.',
+      thermostat_limits: 'Set point limits', thermostat_limits_hint: 'Room and chrono program set points, within the range of the stove ({min} – {max} °C). Empty: the stove range. Saved to the [thermostat] section of config.ini.',
+      thermostat_locked: 'Read only: set edit_features = true in the [http_api] section of config.ini to change them here.',
+      limit_min: 'Minimum', limit_max: 'Maximum', save: 'Save', limits_saved: 'Set point limits saved', stove_range: 'stove range',
       f_wifi_scan: 'Scan Wi-Fi networks', f_module_restart: 'Restart the module',
       fd_chrono_schedule_read: 'GET /api/chrono/schedule', fd_chrono_schedule_write: 'POST /api/chrono/schedule',
       fd_clock_read: 'GET /api/clock', fd_clock_write: 'POST /api/clock', fd_timezone_read: 'GET /api/timezone', fd_timezone_write: 'POST /api/timezone',
@@ -139,6 +145,7 @@
       advice_16: 'The stove lost its power supply. Check it restarted, or turn it on again.',
       advice_60: 'The fire did not start. Empty and clean the burn pot, check the pellets, then turn the stove on again.',
       advice_61: 'No pellets reach the burn pot. Fill the hopper, clean the burn pot, then turn the stove on again.',
+      advice_58: 'The pressure switch tripped (not enough draught): check that the pellet hopper lid and the door are closed and the flue is not blocked, then turn the stove on again.',
       advice_69: 'A door of the stove is open: close it.',
       advice_other: 'Alarm reported by the stove (code {n}): check its display and its manual.',
       disc_title: 'Looking for your stove…', disc_text: 'hottoh_api is searching the network {network} for the Wi-Fi module of a HottoH stove.',
@@ -168,7 +175,7 @@
       st_off: 'Éteint', st_starting: 'Allumage', st_starting_sub: 'Phase d’allumage {n} sur 7', st_power: 'En chauffe',
       st_stopping: 'Extinction', st_eco: 'Arrêt éco', st_low_pellet: 'Granulés bas', st_end_pellet: 'Fin de granulés',
       st_blackout: 'Coupure de courant', st_antifreeze: 'Hors-gel', st_ignition_failed: 'Échec d’allumage',
-      st_no_pellet: 'Plus de granulés', st_cover_open: 'Porte ouverte', st_alarm: 'Alarme {n}', st_unknown: 'État {n}',
+      st_no_pellet: 'Plus de granulés', st_cover_open: 'Porte ouverte', st_pressure_switch: 'Pressostat', st_alarm: 'Alarme {n}', st_unknown: 'État {n}',
       st_waiting: 'En attente du poêle',
       thermostat: 'Thermostat', room: 'Pièce {n}', setpoint: 'Consigne', room_temp: 'Température ambiante',
       chrono_follows: 'Mode chrono : le poêle suit la programmation de la semaine{program}.',
@@ -211,11 +218,17 @@
       feature_saved: '{name} {state}, enregistré dans {file}', feature_memory: '{name} {state} jusqu’au redémarrage de hottoh_api (pas de config.ini)',
       features_edit_hint: 'Les changements s’appliquent tout de suite et sont enregistrés dans la section [features] de config.ini. En orange : ce qui modifie le module, efface des données ou perturbe la liaison avec le poêle.',
       features_locked: 'Lecture seule : mettre edit_features = true dans la section [http_api] de config.ini pour les modifier ici.',
-      fg_schedule: 'Programmation', fg_clock: 'Horloge et fuseau', fg_datalog: 'Historique du module', fg_cloud: 'Cloud et firmware', fg_module: 'Module Wi-Fi',
+      fg_schedule: 'Programmation', fg_clock: 'Horloge et fuseau', fg_datalog: 'Historique du module', fg_cloud: 'Cloud et firmware', fg_module: 'Module Wi-Fi', fg_fans: 'Ventilateurs (expérimental)',
       f_chrono_schedule_read: 'Lire la programmation', f_chrono_schedule_write: 'Modifier la programmation', f_clock_read: 'Lire les horloges',
       f_clock_write: 'Régler l’horloge', f_timezone_read: 'Lire le fuseau', f_timezone_write: 'Changer le fuseau',
       f_datalog_read: 'Lire l’historique', f_datalog_clear: 'Effacer l’historique', f_cloud_read: 'Lire les serveurs cloud',
       f_pin_read: 'Afficher le PIN du relais', f_pin_write: 'Modifier le PIN du relais', f_firmware_update_check: 'Rechercher les mises à jour (update.hottoh.it)',
+      f_fan_auto: 'Mode AUTO après la vitesse maximale', f_fan_speed_from_one: 'Numéroter les vitesses à partir de 1',
+      fd_fan_auto: 'Maximum + 1 = mode AUTO du poêle (vu sur Edilkamin)', fd_fan_speed_from_one: 'Vitesses 0 à 4 affichées 1 à 5, comme la télécommande',
+      fan_auto: 'AUTO', fan_auto_hint: 'Le poêle remonte la consigne {n}, au-delà de son maximum : sans doute un mode AUTO. Activez « {name} » dans l’onglet Module Wi-Fi.',
+      thermostat_limits: 'Bornes de la consigne', thermostat_limits_hint: 'Consignes des pièces et des programmes chrono, dans la plage du poêle ({min} – {max} °C). Vide : la plage du poêle. Enregistré dans la section [thermostat] de config.ini.',
+      thermostat_locked: 'Lecture seule : mettre edit_features = true dans la section [http_api] de config.ini pour les modifier ici.',
+      limit_min: 'Minimum', limit_max: 'Maximum', save: 'Enregistrer', limits_saved: 'Bornes de la consigne enregistrées', stove_range: 'plage du poêle',
       f_wifi_scan: 'Scanner les réseaux Wi-Fi', f_module_restart: 'Redémarrer le module',
       hostname: 'Nom d’hôte', firmware: 'Firmware', signal: 'Signal', stove_address: 'Adresse', manufacturer: 'Fabricant',
       stove_config: 'Équipement', fans_n: '{n} ventilateur(s)', sensors: 'Sondes',
@@ -271,6 +284,7 @@
       advice_16: 'Le poêle a subi une coupure de courant. Vérifiez qu’il a redémarré, sinon rallumez-le.',
       advice_60: 'Le feu n’a pas pris. Videz et nettoyez le creuset, vérifiez les granulés, puis rallumez le poêle.',
       advice_61: 'Les granulés n’arrivent plus au creuset. Remplissez le réservoir, nettoyez le creuset, puis rallumez le poêle.',
+      advice_58: 'Le pressostat s’est déclenché (tirage insuffisant) : vérifiez que le couvercle du réservoir et la porte sont bien fermés et que le conduit n’est pas obstrué, puis rallumez le poêle.',
       advice_69: 'Une porte du poêle est ouverte : refermez-la.',
       advice_other: 'Alarme signalée par le poêle (code {n}) : consultez son afficheur et sa notice.',
       disc_title: 'Recherche de votre poêle…', disc_text: 'hottoh_api cherche le module Wi-Fi d’un poêle HottoH sur le réseau {network}.',
@@ -553,7 +567,7 @@
   // ------------------------------------------------------------------ store & polling
 
   let statusAt = 0;
-  const store = { status: null, inf: null, dat0: null, dat1: null, dat2: null, features: null, config: null, alarms: null,
+  const store = { status: null, inf: null, dat0: null, dat1: null, dat2: null, features: null, config: null, alarms: null, thermostat: null,
     apiError: null, apiFailures: 0, schedule: null, scheduleAt: 0 };
   const POLL_MS = 2000;
   let pollTimer = null, polling = false, tick = 0;
@@ -567,10 +581,12 @@
       const needInf = !received(store.inf) || tick % 15 === 0;
       const needFeatures = !store.features;
       const previousState = store.dat0?.index_stove_state_raw;
-      const [status, dat0, dat1, dat2, inf, features, config] = await Promise.all([
+      // Features and set point limits may be changed by another client: read again with INF
+      const needSettings = needFeatures || tick % 15 === 0;
+      const [status, dat0, dat1, dat2, inf, features, config, thermostat] = await Promise.all([
         api('GET', 'api/status'), api('GET', 'api/dat/0'), api('GET', 'api/dat/1'), api('GET', 'api/dat/2'),
-        needInf ? api('GET', 'api/inf') : null, needFeatures ? api('GET', 'api/features') : null,
-        needFeatures ? api('GET', 'api/config') : null
+        needInf ? api('GET', 'api/inf') : null, needSettings ? api('GET', 'api/features') : null,
+        needFeatures ? api('GET', 'api/config') : null, needSettings ? api('GET', 'api/thermostat') : null
       ]);
       tick++;
       // A single failed request (network hiccup, tab waking up) is not reported
@@ -587,6 +603,7 @@
       if (inf?.ok) store.inf = inf.data;
       if (features?.ok) store.features = features.data;
       if (config?.ok) store.config = config.data;
+      if (thermostat?.ok) store.thermostat = thermostat.data;
     } finally {
       polling = false;
     }
@@ -606,6 +623,20 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) startPolling(); });
 
   const feature = (name) => Boolean(store.features && store.features[name]);
+
+  /** Range of a set point: the stove range narrowed by the [thermostat] limits (as the API) */
+  function setPointRange(stoveMin, stoveMax) {
+    const lim = store.thermostat || {};
+    const min = lim.set_point_min == null ? stoveMin : Math.max(lim.set_point_min, stoveMin);
+    const max = lim.set_point_max == null ? stoveMax : Math.min(lim.set_point_max, stoveMax);
+    return min <= max ? { min, max } : { min: stoveMin, max: stoveMax };
+  }
+
+  /** Label of a fan speed: AUTO after the maximum, numbered from 1 when asked */
+  function fanLabel(value, max) {
+    if (feature('fan_auto') && value === max + 1) return t('fan_auto');
+    return String(feature('fan_speed_from_one') ? value + 1 : value);
+  }
 
   async function loadSchedule(force) {
     if (!force && store.schedule && Date.now() - store.scheduleAt < 10 * 60 * 1000) return store.schedule;
@@ -632,6 +663,7 @@
     if (raw === 16) return info('st_blackout', 'crit', { alarm: true });
     if (raw === 17) return info('st_antifreeze', 'info');
     if (raw === 60) return info('st_ignition_failed', 'crit', { alarm: true });
+    if (raw === 58) return info('st_pressure_switch', 'crit', { alarm: true });
     if (raw === 61) return info('st_no_pellet', 'crit', { alarm: true });
     if (raw === 69) return info('st_cover_open', 'crit', { alarm: true });
     if (raw >= 50 && raw <= 99) return info('st_alarm', 'crit', { alarm: true });
@@ -716,12 +748,14 @@
     let key = '';
     return {
       el: root,
-      set(values, selected, currentValue, pending, disabled) {
-        const newKey = values.join(',');
+      /** `labelOf`: text of a value's button (the value itself by default) */
+      set(values, selected, currentValue, pending, disabled, labelOf) {
+        const text = (v) => (labelOf ? labelOf(v) : String(v));
+        const newKey = values.map((v) => `${v}=${text(v)}`).join(',');
         if (newKey !== key) {
           key = newKey;
           root.textContent = '';
-          for (const v of values) root.append(h('button', { type: 'button', text: v, dataset: { v }, onclick: () => onPick(v) }));
+          for (const v of values) root.append(h('button', { type: 'button', text: text(v), dataset: { v }, onclick: () => onPick(v) }));
         }
         for (const button of root.children) {
           const v = Number(button.dataset.v);
@@ -882,7 +916,7 @@
 
     function limits() {
       const d = store.dat0;
-      return d ? { min: d[`index_ambient_t${ambiance}_set_min`], max: d[`index_ambient_t${ambiance}_set_max`] } : { min: 5, max: 35 };
+      return d ? setPointRange(d[`index_ambient_t${ambiance}_set_min`], d[`index_ambient_t${ambiance}_set_max`]) : { min: 5, max: 35 };
     }
 
     function commitSetpoint(delay) {
@@ -931,8 +965,10 @@
     const fanBlocks = [1, 2, 3].map((n) => {
       const label = h('div', { class: 'field-label' }, h('span', { text: t('fan', { n }) }), h('span', { class: 'num' }));
       const seg = segmented({ label: t('fan', { n }),
-        onPick: (v) => fans[n - 1].run(v, (x) => command('api/dat/set_fan_speed', { fan: n, value: x }, t('set_fan', { n, value: x }))) });
-      return { n, label, seg, el: h('div', { hidden: true }, label, seg.el) };
+        onPick: (v) => fans[n - 1].run(v, (x) => command('api/dat/set_fan_speed', { fan: n, value: x },
+          t('set_fan', { n, value: fanLabel(x, store.dat0?.[`index_fan_${n}_set_max`]) }))) });
+      const hint = h('div', { class: 'note', hidden: true });
+      return { n, label, seg, hint, el: h('div', { hidden: true }, label, seg.el, hint) };
     });
     const powerCard = h('section', { class: 'card power-card' },
       h('div', { class: 'state-row' }, powerButton, h('div', { class: 'state-text' }, stateTitle, stateSub), h('div', { style: { marginLeft: 'auto' } }, flame)),
@@ -1022,9 +1058,14 @@
           const maxSpeed = d[`index_fan_${f.n}_set_max`];
           f.el.hidden = !(maxSpeed > 0);
           if (maxSpeed > 0) {
-            const values = Array.from({ length: Math.min(maxSpeed, 20) + 1 }, (_, i) => i);
+            const auto = feature('fan_auto');
+            const values = Array.from({ length: Math.min(maxSpeed, 20) + 1 + (auto ? 1 : 0) }, (_, i) => i);
             const actual = d2?.[`index_fan_${f.n}_speed`];
-            f.seg.set(values, fans[f.n - 1].value(), null, fans[f.n - 1].pending(), false);
+            const selected = fans[f.n - 1].value();
+            f.seg.set(values, selected, null, fans[f.n - 1].pending(), false, (v) => fanLabel(v, maxSpeed));
+            // A set point above the maximum without fan_auto: probably the AUTO mode of the stove
+            f.hint.hidden = auto || !(selected > maxSpeed);
+            if (!f.hint.hidden) f.hint.textContent = t('fan_auto_hint', { n: selected, name: t('f_fan_auto') });
             f.label.lastChild.textContent = actual !== undefined ? t('fan_now', { n: actual }) : '';
           }
         }
@@ -1097,7 +1138,7 @@
       const step = (delta) => {
         const d1 = store.dat1;
         if (!received(d1)) return;
-        const minT = d1[`index_program_${n}_temp_min`], maxT = d1[`index_program_${n}_temp_max`];
+        const { min: minT, max: maxT } = setPointRange(d1[`index_program_${n}_temp_min`], d1[`index_program_${n}_temp_max`]);
         drafts[n - 1] = clamp(Math.round(((drafts[n - 1] ?? programs[n - 1].value()) + delta) * 2) / 2, minT, maxT);
         programs[n - 1].hold(drafts[n - 1]);
         update();
@@ -1729,7 +1770,8 @@
     ['fg_clock', ['clock_read', 'clock_write', 'timezone_read', 'timezone_write']],
     ['fg_datalog', ['datalog_read', 'datalog_clear']],
     ['fg_cloud', ['cloud_read', 'pin_read', 'pin_write', 'firmware_update_check']],
-    ['fg_module', ['wifi_scan', 'module_restart']]
+    ['fg_module', ['wifi_scan', 'module_restart']],
+    ['fg_fans', ['fan_auto', 'fan_speed_from_one']]
   ];
   /** Features that change the module, delete data or disturb the stove link */
   const RISKY_FEATURES = new Set(['clock_write', 'timezone_write', 'datalog_clear', 'pin_write', 'module_restart', 'wifi_scan']);
@@ -1744,7 +1786,8 @@
     main.append(h('h1', { class: 'section-title', text: t('module_title') }), h('p', { class: 'section-sub', text: t('module_sub') }));
     const left = h('div', { class: 'stack' }), right = h('div', { class: 'stack' });
     const featuresHolder = h('div');
-    main.append(h('div', { class: 'stack' }, h('div', { class: 'grid grid-2' }, left, right), featuresHolder));
+    const thermostatHolder = h('div');
+    main.append(h('div', { class: 'stack' }, h('div', { class: 'grid grid-2' }, left, right), thermostatHolder, featuresHolder));
 
     const kv = (rows) => h('dl', { class: 'kv' }, rows.filter(Boolean).map(([k, v]) => [h('dt', { text: k }), h('dd', null, v ?? '—')]));
     const loadingEl = () => h('div', { class: 'loading' }, h('span', { class: 'spinner' }), t('loading'));
@@ -2118,10 +2161,51 @@
       featuresHolder.append(c.el);
     }
 
+    // ---- Set point limits
+
+    let limitsBusy = false;
+
+    function renderThermostat() {
+      const editable = Boolean(store.config?.edit_features);
+      const d = store.dat0;
+      const stoveMin = d?.index_ambient_t1_set_min, stoveMax = d?.index_ambient_t1_set_max;
+      const lim = store.thermostat || {};
+      const field = (key, value, placeholder) => h('input', { type: 'number', step: '0.5', min: '0', max: '99', value: value ?? '',
+        placeholder: placeholder != null ? `${fmtNum(placeholder, 0)} (${t('stove_range')})` : '', 'aria-label': t(key), disabled: !editable || limitsBusy, style: { width: '150px' } });
+      const minInput = field('limit_min', lim.set_point_min, stoveMin);
+      const maxInput = field('limit_max', lim.set_point_max, stoveMax);
+      const read = (input) => (input.value.trim() === '' ? null : Number(input.value));
+      const save = h('button', { class: 'btn btn-sm', type: 'button', text: t('save'), disabled: !editable || limitsBusy, onclick: async () => {
+        const body = { set_point_min: read(minInput), set_point_max: read(maxInput) };
+        limitsBusy = true;
+        renderThermostat();
+        const r = await api('POST', 'api/thermostat', body);
+        logActivity({ method: 'POST', path: 'api/thermostat', body, status: r.status, ms: r.ms, source: 'ui' });
+        limitsBusy = false;
+        if (r.ok) {
+          store.thermostat = r.data.thermostat;
+          showToast(t('limits_saved'), 'ok');
+        } else {
+          showToast(t('write_failed', { label: t('thermostat_limits'), error: r.error }), 'error');
+        }
+        renderThermostat();
+      } });
+      const c = card(t('thermostat_limits'), 'thermo');
+      c.el.append(h('p', { class: 'muted small', style: { marginBottom: '12px' },
+        text: t(editable ? 'thermostat_limits_hint' : 'thermostat_locked', { min: fmtNum(stoveMin ?? 0, 0), max: fmtNum(stoveMax ?? 0, 0) }) }));
+      c.el.append(h('div', { style: { display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap' } },
+        h('label', null, h('div', { class: 'field-label', text: `${t('limit_min')} (°C)` }), minInput),
+        h('label', null, h('div', { class: 'field-label', text: `${t('limit_max')} (°C)` }), maxInput),
+        save));
+      thermostatHolder.textContent = '';
+      thermostatHolder.append(c.el);
+    }
+
     function renderAll() {
       renderModule();
       renderDetails();
       renderTools();
+      renderThermostat();
       renderFeatures();
     }
 

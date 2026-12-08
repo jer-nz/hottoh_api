@@ -57,6 +57,12 @@ module_restart = false
 wifi_scan = false
 cloud_read = true
 firmware_update_check = true
+fan_auto = false
+fan_speed_from_one = false
+
+[thermostat]
+# set_point_min = 15
+# set_point_max = 25
 ```
 
 The commented [`config.ini`](../config.ini) of the repository is a good starting point.
@@ -97,8 +103,34 @@ running hottoh_api (`chown hottoh /etc/hottoh_api/config.ini` for the packages).
 reach the API can then enable any feature, so leave it off on a network you do not trust. Without
 configuration file it is on, and changes last until hottoh_api stops.
 
+`fan_auto` and `fan_speed_from_one` (experimental) are for stoves whose remote control has an AUTO
+fan mode, as on an Edilkamin board (CS15224): the stove reports `index_fan_N_set_max = 4`, speeds 1
+to 5 of the remote are the values 0 to 4, and AUTO is 5. With `fan_auto`, `POST
+/api/dat/set_fan_speed` accepts that maximum + 1 and the interface shows an AUTO button (Home
+Assistant: an `auto` option); with `fan_speed_from_one`, the speeds are shown from 1, the values sent
+do not change. When the stove reports a fan set point above its maximum while `fan_auto` is off, the
+interface suggests enabling it. Leave both off on other stoves.
+
 `wifi_scan` stays disabled unless you need it: during the scan the module suspends its link with
 the stove board, and its firmware mishandles WPA3 networks (see [Wi-Fi scan](API.md#wi-fi-scan)).
+
+
+## Set point limits
+
+Stoves often accept room set points from 5 to 55 °C, much wider than anyone needs. `[thermostat]`
+narrows the room and chrono program set points:
+
+```ini
+[thermostat]
+set_point_min = 15
+set_point_max = 25
+```
+
+Writes outside the limits are refused (HTTP 400), the thermostat of the interface and of Home
+Assistant stay within them. They narrow the range of the stove and never widen it; a limit left out
+keeps the one of the stove. `GET /api/thermostat` gives them, and with `[http_api] edit_features =
+true` the Module tab (or `POST /api/thermostat`) changes them while running and saves them to this
+section. The Home Assistant integration keeps the section of its embedded hottoh_api.
 
 ## Logs
 

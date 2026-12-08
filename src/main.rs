@@ -22,6 +22,10 @@ async fn main() -> std::io::Result<()> {
             std::process::exit(1);
         }
     };
+    if let Err(e) = config.thermostat.validate() {
+        eprintln!("Invalid [thermostat] section: {}", e);
+        std::process::exit(1);
+    }
     let desktop = config.is_desktop();
     if desktop {
         println!(
@@ -90,7 +94,12 @@ async fn main() -> std::io::Result<()> {
     let result = start_http_server(
         &config.http_api,
         &config.web_ui,
-        FeatureSettings::new(config.features.clone(), config.file.clone(), edit_features),
+        FeatureSettings::new(
+            config.features.clone(),
+            config.thermostat,
+            config.file.clone(),
+            edit_features,
+        ),
         Arc::clone(&bridge),
         desktop,
     )

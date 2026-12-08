@@ -190,6 +190,12 @@ pub struct FeaturesConfig {
     pub cloud_read: bool,
     /// `GET /api/firmware`: asks update.hottoh.it whether a newer module firmware exists
     pub firmware_update_check: bool,
+    /// Fan speeds: `index_fan_N_set_max + 1` is the AUTO mode of the stove and can be set
+    /// (experimental, seen on an Edilkamin board: speeds 0 to 4, AUTO = 5)
+    pub fan_auto: bool,
+    /// Fan speeds shown from 1 (0 to 4 shown as 1 to 5) in the web interface and Home Assistant;
+    /// the values sent to the stove do not change
+    pub fan_speed_from_one: bool,
 }
 
 impl Default for FeaturesConfig {
@@ -209,13 +215,15 @@ impl Default for FeaturesConfig {
             wifi_scan: false,
             cloud_read: true,
             firmware_update_check: true,
+            fan_auto: false,
+            fan_speed_from_one: false,
         }
     }
 }
 
 impl FeaturesConfig {
     /// Every feature with its current value, in the order of the configuration file
-    pub fn entries(&self) -> [(&'static str, bool); 14] {
+    pub fn entries(&self) -> [(&'static str, bool); 16] {
         [
             ("chrono_schedule_read", self.chrono_schedule_read),
             ("chrono_schedule_write", self.chrono_schedule_write),
@@ -231,6 +239,8 @@ impl FeaturesConfig {
             ("wifi_scan", self.wifi_scan),
             ("cloud_read", self.cloud_read),
             ("firmware_update_check", self.firmware_update_check),
+            ("fan_auto", self.fan_auto),
+            ("fan_speed_from_one", self.fan_speed_from_one),
         ]
     }
 
@@ -259,8 +269,65 @@ impl FeaturesConfig {
             "wifi_scan" => &mut self.wifi_scan,
             "cloud_read" => &mut self.cloud_read,
             "firmware_update_check" => &mut self.firmware_update_check,
+            "fan_auto" => &mut self.fan_auto,
+            "fan_speed_from_one" => &mut self.fan_speed_from_one,
             _ => return None,
         })
+    }
+}
+
+/// Highest set point limit accepted in `[thermostat]`, °C
+pub const SET_POINT_LIMIT_MAX: f32 = 99.0;
+
+/// Limits of the room and chrono program set points (`[thermostat]`), narrower than the range
+/// reported by the stove (often 5 to 55 °C). Left out: the stove range.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, ToSchema)]
+#[serde(default)]
+pub struct ThermostatConfig {
+    /// Lowest set point, °C
+    pub set_point_min: Option<f32>,
+    /// Highest set point, °C
+    pub set_point_max: Option<f32>,
+}
+
+impl ThermostatConfig {
+    /// Checks the limits: each one from 0 to `SET_POINT_LIMIT_MAX` °C, the minimum below the
+    /// maximum
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("set_point_min", self.set_point_min),
+            ("set_point_max", self.set_point_max),
+        ] {
+            if let Some(value) = value
+                && !(value.is_finite() && (0.0..=SET_POINT_LIMIT_MAX).contains(&value))
+            {
+                return Err(format!(
+                    "{} must be between 0 and {} °C (got {})",
+                    name, SET_POINT_LIMIT_MAX, value
+                ));
+            }
+        }
+        if let (Some(min), Some(max)) = (self.set_point_min, self.set_point_max)
+            && min >= max
+        {
+            return Err(format!(
+                "set_point_min ({}) must be below set_point_max ({})",
+                min, max
+            ));
+        }
+        Ok(())
+    }
+
+    /// Range of a set point, °C: the stove range narrowed by the configured limits. When they do
+    /// not overlap, the stove range wins.
+    pub fn limit(&self, (stove_min, stove_max): (f32, f32)) -> (f32, f32) {
+        let min = self.set_point_min.map_or(stove_min, |m| m.max(stove_min));
+        let max = self.set_point_max.map_or(stove_max, |m| m.min(stove_max));
+        if min <= max {
+            (min, max)
+        } else {
+            (stove_min, stove_max)
+        }
     }
 }
 
@@ -273,6 +340,7 @@ pub struct AppConfig {
     pub web_ui: WebUiConfig,
     pub log: LogConfig,
     pub features: FeaturesConfig,
+    pub thermostat: ThermostatConfig,
     /// Configuration file read, `None` when running without one (every setting by default)
     #[serde(skip)]
     pub file: Option<PathBuf>,
@@ -335,6 +403,50 @@ mod tests {
         assert!(config.features.pin_read && !config.features.pin_write);
         assert_eq!(config.web_ui, WebUiConfig::default());
         assert_eq!(config.web_ui.separate_address(&config.http_api), None);
+    }
+
+    #[test]
+    fn thermostat_limits_narrow_the_stove_range() {
+        let ini = "[thermostat]\nset_point_min = 15\nset_point_max = 24.5\n";
+        let config: AppConfig = Config::builder()
+            .add_source(File::from_str(ini, FileFormat::Ini))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+        let thermostat = config.thermostat;
+        assert_eq!(thermostat.set_point_min, Some(15.0));
+        assert_eq!(thermostat.set_point_max, Some(24.5));
+        assert!(thermostat.validate().is_ok());
+        assert_eq!(thermostat.limit((5.0, 55.0)), (15.0, 24.5));
+        // Never wider than the stove
+        assert_eq!(thermostat.limit((18.0, 22.0)), (18.0, 22.0));
+        // No overlap: the stove range
+        assert_eq!(thermostat.limit((26.0, 30.0)), (26.0, 30.0));
+        // Not set: the stove range
+        assert_eq!(ThermostatConfig::default().limit((5.0, 55.0)), (5.0, 55.0));
+
+        let only_max = ThermostatConfig {
+            set_point_max: Some(26.0),
+            ..ThermostatConfig::default()
+        };
+        assert_eq!(only_max.limit((5.0, 55.0)), (5.0, 26.0));
+
+        let reversed = ThermostatConfig {
+            set_point_min: Some(25.0),
+            set_point_max: Some(20.0),
+        };
+        assert!(reversed.validate().is_err());
+        let too_high = ThermostatConfig {
+            set_point_max: Some(150.0),
+            ..ThermostatConfig::default()
+        };
+        assert!(too_high.validate().is_err());
+        let nan = ThermostatConfig {
+            set_point_min: Some(f32::NAN),
+            ..ThermostatConfig::default()
+        };
+        assert!(nan.validate().is_err());
     }
 
     #[test]
