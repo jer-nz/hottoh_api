@@ -15,6 +15,10 @@
   gives them (`labels`, `label` of each alarm).
 - State 58 is named `PressureSwitch` (pressure switch tripped, not enough draught: pellet hopper lid
   or door not closed), instead of `Unknown`, with an advice in the interface.
+- The alarm history (`alarms.json`) is named again when loaded: alarms recorded as `Unknown` before
+  a code got its name show the new one.
+- The Home Assistant integration 0.2.0 uses these settings: fan lists with AUTO, thermostat within
+  the limits, alarm labels in notifications.
 
 ## 2.3.2
 
